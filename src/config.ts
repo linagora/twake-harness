@@ -149,6 +149,9 @@ export interface Config {
 	// The activity exchange, where the applications publish what happens to people as CloudEvents,
 	// which the worker role listens to when it is set
 	readonly activity: ActivitySource | null;
+	// The anonymous daily totals of the usage, which the api and matrix roles count and the worker
+	// role publishes to the broker of the platform: null while off
+	readonly statistics: { readonly amqpUrl: string | null } | null;
 	readonly wakeups: {
 		// How many times events from the broker may wake one owner's assistant in a rolling hour,
 		// whatever their source, counted in the database: past it, an event wakes that owner no more
@@ -282,6 +285,8 @@ const envSchema = z.object({
 	ACTIVITY_ENABLED: z.enum(['true', 'false']).default('false'),
 	ACTIVITY_AMQP_URL: z.string().default(''),
 	ACTIVITY_TYPES: z.string().default(TASK_ASSIGNED_EVENT_TYPE),
+	STATISTICS_ENABLED: z.enum(['true', 'false']).default('false'),
+	STATISTICS_AMQP_URL: z.string().default(''),
 	// As many as the dispatcher allowed before the activity exchange replaced it
 	WAKEUPS_PER_HOUR: z.coerce.number().int().min(1).default(20),
 	CALENDAR_ENABLED: z.enum(['true', 'false']).default('false'),
@@ -360,6 +365,28 @@ function sourceAddress(
 		);
 	}
 	return address;
+}
+
+// The usage statistics: every role counts, the worker role alone publishes, to the broker its
+// address names, and says whose deployment it counts for by its Matrix server name. The address
+// holds the password of the instance's user, so that a refusal never says it.
+function statisticsSettings(values: {
+	HARNESS_ROLE: string;
+	STATISTICS_AMQP_URL: string;
+	MATRIX_SERVER_NAME: string;
+}): { amqpUrl: string | null } {
+	if (values.HARNESS_ROLE !== 'worker') return { amqpUrl: null };
+	if (!isAmqpUrl(values.STATISTICS_AMQP_URL)) {
+		throw new Error(
+			'invalid configuration: STATISTICS_ENABLED needs STATISTICS_AMQP_URL, an amqp or amqps URL'
+		);
+	}
+	if (values.MATRIX_SERVER_NAME === '') {
+		throw new Error(
+			'invalid configuration: STATISTICS_ENABLED needs MATRIX_SERVER_NAME, the deployment it counts for'
+		);
+	}
+	return { amqpUrl: values.STATISTICS_AMQP_URL };
 }
 
 // The activity exchange as the worker listens to it. The routing keys its queue is bound to are
@@ -560,6 +587,7 @@ export function loadConfig(env: Env): Config {
 		},
 		rabbitmq: { prefix: values.RABBITMQ_PREFIX },
 		activity: values.ACTIVITY_ENABLED === 'true' ? activitySource(values) : null,
+		statistics: values.STATISTICS_ENABLED === 'true' ? statisticsSettings(values) : null,
 		wakeups: { perHour: values.WAKEUPS_PER_HOUR, retentionMs: values.WAKEUPS_RETENTION_MS },
 		brief: { enabled: values.BRIEF_ENABLED === 'true' },
 		quietHours,

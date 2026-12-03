@@ -201,6 +201,21 @@ spec:
               value: {{ .Values.config.orgAgentMembers | quote }}
             - name: PROVISIONER_CLIENT_IDS
               value: {{ .Values.config.provisionerClientIds | quote }}
+            {{- /* Every role counts the statistics, so every role is told; the worker role alone publishes them, and only it gets the broker's address and says the deployment by its Matrix server name */}}
+            {{- if .Values.config.statisticsEnabled }}
+            - name: STATISTICS_ENABLED
+              value: "true"
+            {{- if include "twake-harness.publishes" . }}
+            {{- if not .Values.config.matrixServerName }}
+            {{- fail "config.matrixServerName must be set for the worker role to publish the statistics: it is the deployment they are told for" }}
+            {{- end }}
+            - name: STATISTICS_AMQP_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.config.statisticsAmqpUrlSecret | default (include "twake-harness.secretName" .) }}
+                  key: {{ .Values.config.statisticsAmqpUrlSecretKey }}
+            {{- end }}
+            {{- end }}
             {{- /* The worker role alone listens to RabbitMQ, and only it gets the broker's address. It wakes the owners by their email on the mail domain, MATRIX_MAIL_DOMAIN or else MATRIX_SERVER_NAME, which every role gets when set */}}
             {{- if include "twake-harness.listens" . }}
             {{- if not (or .Values.config.matrixServerName .Values.config.matrixMailDomain) }}

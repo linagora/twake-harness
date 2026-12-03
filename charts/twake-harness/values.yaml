@@ -156,6 +156,15 @@ config:
   # The CloudEvent types that wake an assistant, each exactly (comma separated); empty means the
   # harness default, com.twake.tasks.task.assigned.v1
   activityTypes: ''
+  # The anonymous daily totals of the usage (docs/statistics.md): every role counts, the worker
+  # role alone publishes them, to the user-activity exchange of the platform's RabbitMQ, saying the
+  # deployment by matrixServerName, which the worker then needs. Off by default: nothing is counted
+  statisticsEnabled: false
+  # The Secret and key holding the AMQP URL of that exchange, its vhost included, which carries the
+  # password of the instance's own RabbitMQ user (it may write to user-activity and nowhere else);
+  # an empty name means the chart's own Secret (secretEnv or existingSecret)
+  statisticsAmqpUrlSecret: ''
+  statisticsAmqpUrlSecretKey: STATISTICS_AMQP_URL
   # What the names of the queues and exchanges the instance declares on RabbitMQ start with: its
   # own, which its RabbitMQ user may configure and write; empty means the harness default,
   # twake-harness
@@ -214,7 +223,8 @@ config:
 # Rendered into a Secret and injected as environment: DATABASE_URL, APISIX_CONSUMER_KEY, and for the
 # matrix role MATRIX_HS_TOKEN (and MATRIX_AS_TOKEN when APISIX does not inject it)
 # and GATEWAY_SHARED_SECRET on the api role when APISIX sets x-twake-gateway on what it forwards;
-# for the worker role that listens to RabbitMQ, ACTIVITY_AMQP_URL and CALENDAR_AMQP_URL unless
+# for the worker role that listens to RabbitMQ, ACTIVITY_AMQP_URL and CALENDAR_AMQP_URL, and
+# STATISTICS_AMQP_URL for the one that publishes the statistics, unless
 # another Secret holds them
 secretEnv: {}
 # Or the name of a Secret created elsewhere with the same keys
@@ -238,7 +248,7 @@ networkPolicy:
   databaseCidrs: []
   databasePort: 5432
   # The RabbitMQ broker's namespace and AMQP port, which the worker role alone reaches, when it
-  # listens to the activity exchange or to Calendar's fanout
+  # listens to the activity exchange or to Calendar's fanout, or publishes the statistics
   rabbitmqNamespace: ''
   rabbitmqPort: 5672
   # Extra egress rules, in NetworkPolicy syntax

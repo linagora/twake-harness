@@ -11,6 +11,12 @@ import { startReminderScheduler } from '../consents/reminder.js';
 import { startCurationScheduler } from '../curation/curation.js';
 import type { Db } from '../db/client.js';
 import { startListeningJournalPurgeScheduler } from '../journal/purge.js';
+import {
+	startStatisticsScheduler,
+	type StatisticsDeps,
+	type StatisticsScheduler
+} from '../statistics/daily.js';
+import { amqpStatisticsPublisher, type StatisticsPublisher } from '../statistics/publisher.js';
 import { startSuggestionPurgeScheduler } from '../suggestions/retention.js';
 import { startActivityListener } from '../wakeups/activity.js';
 import { startCalendarListener } from '../wakeups/calendar.js';
@@ -21,6 +27,23 @@ import { startWakeupPurgeScheduler } from '../wakeups/retention.js';
 const REMINDER_CHECK_MS = 60_000;
 // How often the role looks whose brief of their working day is due
 const BRIEF_CHECK_MS = 60_000;
+
+const NO_PUBLISHER: StatisticsPublisher = {
+	publish: async () => undefined,
+	close: async () => undefined
+};
+
+// The statistics, which build no publisher while off, so that no connection ever opens
+function startStatistics(
+	deps: Omit<StatisticsDeps, 'publisher'>,
+	options: WorkerRoleOptions
+): StatisticsScheduler {
+	const url = deps.config.statistics?.amqpUrl;
+	const publisher =
+		options.statisticsPublisher ??
+		(url === undefined || url === null ? NO_PUBLISHER : amqpStatisticsPublisher(url, deps.log));
+	return startStatisticsScheduler({ ...deps, publisher });
+}
 
 export interface WorkerRoleOptions {
 	readonly config: Config;
@@ -35,6 +58,8 @@ export interface WorkerRoleOptions {
 	readonly reminderCheckMs?: number;
 	// How often the role looks whose brief is due, a minute unless set
 	readonly briefCheckMs?: number;
+	// Where the statistics go, the broker of STATISTICS_AMQP_URL unless set
+	readonly statisticsPublisher?: StatisticsPublisher;
 }
 
 export interface WorkerRole {
@@ -49,6 +74,8 @@ export interface WorkerRole {
 // any more, each starting with a pass at once, the daily reminders of the permissions about to
 // expire, at their hour, and the briefs of the owners' working days, at the times they chose; the
 // requests it closes, expired or superseded, are counted on the metrics the role serves. With the
+// statistics on, it also publishes the anonymous totals of each day over, and counts how the
+// suggestions it forgets ended. With the
 // activity exchange or Calendar's fanout configured, the role also listens to it, and connects to
 // the broker for that alone, once for each.
 export async function startWorkerRole(options: WorkerRoleOptions): Promise<WorkerRole> {
@@ -98,8 +125,10 @@ export async function startWorkerRole(options: WorkerRoleOptions): Promise<Worke
 	const suggestionPurge = startSuggestionPurgeScheduler(
 		db,
 		app.log,
-		config.consent.requestLifetimeMs
+		config.consent.requestLifetimeMs,
+		config.statistics === null ? undefined : { timeZone: config.timeZone }
 	);
+	const statistics = startStatistics(deps, options);
 	const reminders = startReminderScheduler(deps, options.reminderCheckMs ?? REMINDER_CHECK_MS);
 	const briefs = startBriefScheduler(deps, options.briefCheckMs ?? BRIEF_CHECK_MS);
 	return {
@@ -111,6 +140,7 @@ export async function startWorkerRole(options: WorkerRoleOptions): Promise<Worke
 			purge.stop();
 			journalPurge.stop();
 			suggestionPurge.stop();
+			await statistics.stop();
 			await reminders.stop();
 			await briefs.stop();
 			await app.close();

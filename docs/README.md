@@ -8,6 +8,7 @@ The [README](../README.md) says what the harness does for an owner and their ass
 - [Encryption](encryption.md): [Encryption](encryption.md#encryption), [The owner's sessions](encryption.md#the-owners-sessions) and [Key escrow](encryption.md#key-escrow).
 - [Events](events.md): [Events](events.md#events), [The activity exchange](events.md#the-activity-exchange), [Calendar's invitations](events.md#calendars-invitations), [Listening journal](events.md#listening-journal), [Listened sources](events.md#listened-sources), [Chat mentions](events.md#chat-mentions) and [Quiet hours](events.md#quiet-hours).
 - [Suggestions](suggestions.md): the meetings an assistant proposes from what is said in a channel or in a listened conversation.
+- [Statistics](statistics.md): the anonymous daily totals of the usage, which the worker role publishes to the platform's broker when the deployment turns them on.
 - [Morning brief](morning-brief.md): the brief of the owner's working day, its settings, and the brief they ask for.
 - [Consent](consent.md): what an assistant asks before it reads or writes, the token broker's permission, previews, deletion, the consent API and its metrics.
 - [Provisioning API](provisioning-api.md): how a client gives its user their assistant without the creator conversation.
