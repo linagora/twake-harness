@@ -21,3 +21,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "twake-harness.listens" -}}
 {{- if and (eq .Values.role "worker") (or .Values.config.activityEnabled .Values.config.calendarEnabled) }}true{{- end }}
 {{- end }}
+
+{{- /* Whether this release is a worker that publishes the usage statistics to RabbitMQ: "true", or nothing */}}
+{{- define "twake-harness.publishes" -}}
+{{- if and (eq .Values.role "worker") .Values.config.statisticsEnabled }}true{{- end }}
+{{- end }}

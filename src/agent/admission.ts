@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { Config } from '../config.js';
 import { withPrincipal, type Db, type Tx } from '../db/client.js';
 import { isQuietAt, quietHoursOf } from '../quiet/hours.js';
+import { ORGANIZATION_PRINCIPAL } from '../principals/principal.js';
 import { findOwnerSettings } from '../settings/repository.js';
 import { dateIn, nextMidnightIn, type Clock } from './clock.js';
 import type { TurnOrigin } from './tools.js';
@@ -46,6 +47,10 @@ export interface AdmissionSnapshot {
 export interface Admission {
 	admit(principalId: string, origin: SpendingOrigin): Promise<AdmissionDecision>;
 	recordUsage(principalId: string, tokens: number, origin: SpendingOrigin): Promise<void>;
+	// Counts, on the owner's day, a turn that ended well, for the anonymous statistics: an answer of
+	// their assistant, and a message of theirs unless it was their yes that resumed the turn. Does
+	// nothing while the statistics are off, nor for the organization, which is no owner.
+	recordExchange(principalId: string, exchange: { readonly message: boolean }): Promise<void>;
 	// True the first time it is asked on the owner's day out of their quiet hours, in the
 	// transaction given under their principal: their assistant tells them once a day that it spent
 	// its share
@@ -222,6 +227,19 @@ export function makeAdmission(deps: AdmissionDeps): Admission {
 						tokens = usage_daily.tokens + excluded.tokens,
 						event_tokens = usage_daily.event_tokens + excluded.event_tokens,
 						brief_tokens = usage_daily.brief_tokens + excluded.brief_tokens`
+			);
+		},
+		async recordExchange(principalId, exchange) {
+			if (config.statistics === null || principalId === ORGANIZATION_PRINCIPAL) return;
+			await withPrincipal(
+				db,
+				{ id: principalId },
+				(tx) => tx.sql`
+					insert into usage_daily (owner, day, messages, answers)
+					values (${principalId}, ${today()}, ${exchange.message ? 1 : 0}, 1)
+					on conflict (owner, day) do update set
+						messages = usage_daily.messages + excluded.messages,
+						answers = usage_daily.answers + excluded.answers`
 			);
 		},
 		async shareNoticeDue(tx, principalId) {
