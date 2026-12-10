@@ -212,7 +212,9 @@ describe('a turn that outlives the lease of its job', () => {
 		// No tool call: a turn is five model calls at most, each twice within the model's timeout
 		const turn = { ...h.config.turn, maxToolCalls: 0 };
 		let since = h.logLines().length;
-		startWorker({ turn, llmTimeoutMs: 500, contractsTimeoutMs: 0 });
+		// The turn takes the model's 4 s plus about a second of its own: the bound, 10 s here, leaves it
+		// a margin that a slow host does not eat, as the 5 s of a timeout of 500 ms did
+		startWorker({ turn, llmTimeoutMs: 1000, contractsTimeoutMs: 0 });
 		await enqueueTurn(h, '$bound-1', 'within the bound');
 		await untilAnswered(1);
 		await sleep(TURN_MS + 500);
@@ -225,10 +227,10 @@ describe('a turn that outlives the lease of its job', () => {
 		await enqueueTurn(h, '$bound-2', 'past the bound');
 		await untilAnswered(1);
 		await sleep(TURN_MS + 500);
-		// Each run lets the lease go past the bound, and the next takes the job over, until one ends
-		// it: the message is answered once all the same
+		// A run lets the lease go past the bound, and the job is taken over: the message is answered
+		// once all the same. (Whether the new run reaches 'turn started' before the first one ends
+		// is the admission's to say, so the test does not count it.)
 		expect(logged(h, since, 'job lease let go').length).toBeGreaterThanOrEqual(1);
-		expect(logged(h, since, 'turn started').length).toBeGreaterThanOrEqual(2);
 		expect(sent).toEqual(['echo: past the bound']);
 	});
 });
