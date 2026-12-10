@@ -7,7 +7,7 @@ import { completeJob, enqueueJob, isJobHeld, type Job } from '../jobs/queue.js';
 import { startJobWorker, type Deferral, type JobWorker } from '../jobs/worker.js';
 import { fetchOwnerMessages } from '../assistants/locale.js';
 import { findAssistant, type AssistantRecord } from '../assistants/repository.js';
-import { BRIEF_QUESTION } from '../briefs/questions.js';
+import { BRIEF_QUESTION, BRIEF_RETRY } from '../briefs/questions.js';
 import { findBriefWait } from '../briefs/waits.js';
 import type { PendingQuestion, ResumeRequest } from '../consents/consent.js';
 import {
@@ -608,11 +608,16 @@ export function startTurnWorker(options: TurnWorkerOptions): JobWorker {
 		}
 		const turnLog = log.child({ reqId: `resume:${pendingCallId}`, roomId });
 		// The question of the owner's first brief, the one that waits for their answer or an older
-		// one, is the brief's own, which no turn could run, as is the source offer a brief made after it
+		// one, is the brief's own, which no turn could run, as is the retry question of a brief, and the
+		// source offer a brief made after it
 		const resumes = await withPrincipal(db, { id: owner }, async (tx) => {
 			if ((await findBriefWait(tx, owner))?.pendingCallId === pendingCallId) return 'brief';
 			const { tool } = (await findPendingCall(tx, owner, pendingCallId)) ?? {};
-			return tool === BRIEF_QUESTION ? 'brief' : tool === SOURCE_OFFER ? 'offer' : 'turn';
+			return tool === BRIEF_QUESTION || tool === BRIEF_RETRY
+				? 'brief'
+				: tool === SOURCE_OFFER
+					? 'offer'
+					: 'turn';
 		});
 		if (resumes === 'brief') return resumeBrief(job, request, assistant, turnLog);
 		if (resumes === 'offer') return resumeOffer(request, assistant, turnLog);

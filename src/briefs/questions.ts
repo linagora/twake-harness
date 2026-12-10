@@ -14,6 +14,31 @@ export function isBriefDomain(value: unknown): value is BriefDomain {
 // reads it asks for.
 export const BRIEF_QUESTION = 'brief';
 
+// What the question a brief ends on goes under, when a section could not be read, among the calls
+// that wait for the owner's answer: its tool, its contract and its domain, which no application has.
+// Its arguments name the date of the brief their yes reads again.
+export const BRIEF_RETRY = 'brief_retry';
+
+// The questions to read again an earlier brief asked, which a newer brief closes as expired, unanswered,
+// so that a yes to one then runs nothing and none holds back the question the newer brief makes
+export async function endBriefRetries(tx: Tx, owner: string): Promise<ClosedRequest[]> {
+	const rows = await tx.sql<{ id: string }[]>`
+		select id from pending_calls where owner = ${owner} and status = 'open' and tool = ${BRIEF_RETRY}`;
+	const closed: ClosedRequest[] = [];
+	for (const { id } of rows) {
+		const request = await expireWaitingCall(tx, owner, id);
+		if (request !== null) closed.push(request);
+	}
+	return closed;
+}
+
+// The date of the brief the question asked to read again, as its call's arguments name it
+export function dateRetried(args: unknown): string | null {
+	if (typeof args !== 'object' || args === null) return null;
+	const { date } = args as Record<string, unknown>;
+	return typeof date === 'string' ? date : null;
+}
+
 // The reads of the brief the owner did not allow, in the order the question names them
 export async function missingReads(tx: Tx, owner: string): Promise<BriefDomain[]> {
 	const missing: BriefDomain[] = [];

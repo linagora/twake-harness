@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { findTimeZone } from '../src/agent/clock.js';
 import { mailsSince } from '../src/briefs/mails.js';
+import { BRIEF_RETRY } from '../src/briefs/questions.js';
 import { runBriefPass } from '../src/briefs/schedule.js';
 import type { BriefSettings } from '../src/briefs/settings.js';
 import { lastUser, until } from './helpers/activity.js';
@@ -20,7 +21,12 @@ import {
 	type Mail
 } from './helpers/brief.js';
 import { makeSettableClock } from './helpers/clock.js';
-import { startConsentRoom, type ConsentRoom } from './helpers/consent-room.js';
+import {
+	call,
+	QUESTION_CONTENT_KEY,
+	startConsentRoom,
+	type ConsentRoom
+} from './helpers/consent-room.js';
 import { allowBriefReads, grantConsent, withdrawConsent } from './helpers/consents.js';
 import type { DecryptedMessage } from './helpers/e2ee-client.js';
 import type { ChatRequest, ContractCall } from './helpers/fake-apisix.js';
@@ -28,6 +34,10 @@ import type { ChatRequest, ContractCall } from './helpers/fake-apisix.js';
 const ALICE = 'alice@test.local';
 // Where the content of a brief tells Alice's client that it is one, and of which day
 const BRIEF_CONTENT_KEY = 'app.twake.assistant.brief';
+// What the harness asks after a brief with a section it could not read, and the tool it goes under
+const RETRY_QUESTION =
+	'Je réessaie de lire ton brief maintenant ? Réponds par oui ou non dans ton prochain message.';
+const isQuestion = (m: DecryptedMessage): boolean => m.content[QUESTION_CONTENT_KEY] !== undefined;
 // What the model writes as the brief
 const WRITTEN = 'Ce matin : Claire attend ta relecture du budget avant la revue de 10 h.';
 // What the model is told of the mails it keeps, in her language
@@ -173,6 +183,8 @@ describe('my brief keeps the mails that matter, since my last brief', () => {
 		mails: [],
 		more: false
 	};
+	// Whether Mail cannot be read today
+	let mailDown = false;
 
 	// The briefs Alice's client received from her assistant, oldest first
 	const briefs = (): DecryptedMessage[] =>
@@ -238,6 +250,7 @@ describe('my brief keeps the mails that matter, since my last brief', () => {
 		r.h.apisix.contracts.handler = (call) => {
 			if (call.path === LIST_MAILBOXES) return { status: 200, body: MAILBOXES };
 			if (call.path === LIST_EMAILS) {
+				if (mailDown) return { status: 500, body: {} };
 				return {
 					status: 200,
 					body: { emails: inbox.mails.map(emailOf), next_cursor: inbox.more ? 'more' : null }
@@ -260,6 +273,7 @@ describe('my brief keeps the mails that matter, since my last brief', () => {
 		await seenEveryDay(r.h.db, ALICE);
 		await allowBriefReads(r.h.db, ALICE);
 		inbox = { mails: [], more: false };
+		mailDown = false;
 		r.h.apisix.llm.script = (request) =>
 			lastUser(request).startsWith('[brief]')
 				? { content: WRITTEN }
@@ -468,6 +482,86 @@ describe('my brief keeps the mails that matter, since my last brief', () => {
 		);
 		expect(tuesday.body).not.toContain('Pour enchaîner');
 		expect(String(tuesday.content['formatted_body'])).not.toContain('<ul></ul>');
+	});
+
+	it('ends my brief with a question marked as one, when my mail could not be read, and no such question when everything was read', async () => {
+		const seen = briefs().length;
+		modelFails();
+		await pass('2026-10-28T07:00:00Z');
+		const healthy = await nextBrief(seen);
+		expect(healthy.body).not.toContain(RETRY_QUESTION);
+		expect(isQuestion(healthy)).toBe(false);
+		mailDown = true;
+		await pass('2026-10-29T07:00:00Z');
+		const broken = await nextBrief(seen + 1);
+		expect(broken.body).toContain("Je n'ai pas pu lire tes mails aujourd'hui.");
+		// The question is a line of its own at the end, and the text line it replaces is gone
+		expect(broken.body.endsWith(`\n${RETRY_QUESTION}`)).toBe(true);
+		expect(broken.body).not.toContain('envoie-moi mon brief');
+		const asked = await r.requestAskedIn(broken.eventId, BRIEF_RETRY);
+		expect(await r.callsTo(BRIEF_RETRY)).toEqual([
+			expect.objectContaining({ status: 'open', arguments: { date: '2026-10-29' } })
+		]);
+		expect(logged('brief offered a retry')).toContainEqual(
+			expect.objectContaining({ pendingCallId: asked.id })
+		);
+	});
+
+	it('asks the model only to say an application could not be read, not to tell me what to do about it', async () => {
+		const seen = briefs().length;
+		const calls = briefCalls().length;
+		mailDown = true;
+		await pass('2026-10-30T07:00:00Z');
+		await nextBrief(seen);
+		const prompt = JSON.stringify(briefCalls().at(calls)?.messages);
+		expect(prompt).toContain("Si une application n'a pas pu être lue, dis-le en quelques mots.");
+		expect(prompt).not.toContain('envoie-moi mon brief');
+		expect(prompt).not.toContain('ce que je peux faire');
+	});
+
+	it('reruns my brief of the day when I say yes to its question, once my mail can be read', async () => {
+		const seen = briefs().length;
+		mailDown = true;
+		await pass('2026-11-02T07:00:00Z');
+		const broken = await nextBrief(seen);
+		expect(broken.body.endsWith(`\n${RETRY_QUESTION}`)).toBe(true);
+		await r.requestAskedIn(broken.eventId, BRIEF_RETRY);
+		// Mail is back, she says yes at ten past eight
+		mailDown = false;
+		clock.set('2026-11-02T07:10:00Z');
+		await r.client.sendText(r.room, 'oui');
+		const again = await nextBrief(seen + 1);
+		expect(again.body).toBe(WRITTEN);
+		expect(again.content[BRIEF_CONTENT_KEY]).toEqual({ date: '2026-11-02' });
+		expect(isQuestion(again)).toBe(false);
+	});
+
+	it('keeps the text line to ask again in a brief I asked for in my turn, with no question', async () => {
+		const seen = r.client.messages.filter((m) => m.roomId === r.room).length;
+		modelFails();
+		mailDown = true;
+		clock.set('2026-11-03T07:00:00Z');
+		const chat = r.h.apisix.llm.script;
+		r.h.apisix.llm.script = (request) =>
+			lastUser(request) === 'Fais-moi mon brief'
+				? { toolCalls: call('brief_now', {}) }
+				: (chat?.(request, r.h.apisix.llm.calls.length) ?? { content: '' });
+		await r.client.sendText(r.room, 'Fais-moi mon brief');
+		await until('the brief she asked for', () =>
+			r.client.messages
+				.filter((m) => m.roomId === r.room)
+				.slice(seen)
+				.some((m) => m.content[BRIEF_CONTENT_KEY] !== undefined)
+		);
+		const asked = r.client.messages
+			.filter((m) => m.roomId === r.room)
+			.slice(seen)
+			.find((m) => m.content[BRIEF_CONTENT_KEY] !== undefined);
+		expect(asked?.body).toContain(
+			'Pour réessayer dans un moment, dis-moi « envoie-moi mon brief ».'
+		);
+		expect(asked?.body).not.toContain(RETRY_QUESTION);
+		expect(asked === undefined ? true : isQuestion(asked)).toBe(false);
 	});
 });
 

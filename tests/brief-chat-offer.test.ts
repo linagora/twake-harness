@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { BRIEF_DOMAINS } from '../src/briefs/questions.js';
+import { BRIEF_DOMAINS, BRIEF_RETRY } from '../src/briefs/questions.js';
 import { runBriefPass } from '../src/briefs/schedule.js';
 import { withPrincipal } from '../src/db/client.js';
 import { findChoices, listListened, saveListening } from '../src/sources/repository.js';
@@ -262,5 +262,25 @@ describe('my brief offers me once, after it, to listen to the Chat, where the de
 		const wednesday = await briefOf('2026-10-21T06:00:00Z');
 		expect(wednesday.body).toBe(WRITTEN);
 		expect(isQuestion(wednesday)).toBe(false);
+	});
+
+	it('asks me to read my brief again, not to listen to the Chat, when a read failed: one question a brief, the offer kept for the next', async () => {
+		const reads = r.h.apisix.contracts.handler;
+		r.h.apisix.contracts.handler = (c) =>
+			c.path === LIST_TASKS ? { status: 500, body: {} } : (reads?.(c) ?? { status: 404, body: {} });
+		let thursday: DecryptedMessage;
+		try {
+			// Thursday 22 October
+			thursday = await briefOf('2026-10-22T06:00:00Z');
+		} finally {
+			r.h.apisix.contracts.handler = reads;
+		}
+		expect(thursday.body).toContain(WRITTEN);
+		expect(thursday.body).not.toContain(CHAT_SOURCE_OFFER_FR);
+		expect(thursday.body).toContain('Je réessaie de lire ton brief maintenant ?');
+		await r.requestAskedIn(thursday.eventId, BRIEF_RETRY);
+		// Friday, everything read: the source offer comes
+		const friday = await briefOf('2026-10-23T06:00:00Z');
+		expect(friday.body).toBe(`${WRITTEN}\n\n${CHAT_SOURCE_OFFER_FR}`);
 	});
 });

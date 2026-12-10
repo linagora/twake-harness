@@ -18,6 +18,9 @@ import {
 import {
 	BRIEF_DOMAINS,
 	BRIEF_QUESTION,
+	BRIEF_RETRY,
+	dateRetried,
+	endBriefRetries,
 	domainsAsked,
 	endBriefQuestion,
 	findBriefQuestion,
@@ -69,6 +72,7 @@ import type { ResumeRequest } from '../consents/consent.js';
 import type { ConsentMetrics } from '../consents/metrics.js';
 import {
 	approvePendingCall,
+	findPendingCall,
 	grantConsent,
 	insertPendingCall,
 	isRequestWaiting,
@@ -445,10 +449,10 @@ interface Writing {
 	readonly mayOffer: { readonly roomId: string; readonly correlationId: string } | null;
 }
 
-// The source offer a brief makes after it: the source, its question, and its call, which waits for
-// the owner's answer
+// The question a brief makes after it: the source it offers, if it is a source offer, its text, and
+// its call, which waits for the owner's answer
 interface SourceOffer {
-	readonly source: Source;
+	readonly source?: Source;
 	readonly text: string;
 	readonly call: PendingCallInput;
 }
@@ -586,13 +590,15 @@ function unsaid(read: Read<unknown>): boolean {
 // The brief as the harness lays it out itself, for the owner, when the model wrote nothing: the
 // sections the model is asked for, five items at most each, an empty one left out but for the day,
 // which says in one line that it has no meeting, an application not read said once, but those it
-// says nothing of, and two examples at most of what to answer that fit what the brief shows
+// says nothing of, with the line that says how to try again unless a question about it follows, and
+// two examples at most of what to answer that fit what the brief shows
 function template(
 	sections: Sections,
 	untold: Untold,
 	date: string,
 	locale: Locale,
-	words: Messages['brief']['template']
+	words: Messages['brief']['template'],
+	retryAsked: boolean
 ): Laid {
 	const { calendar, invitations, mails, tasks, shares } = sections;
 	const laid: Laid[] = [];
@@ -782,6 +788,7 @@ function template(
 		);
 		laid.push(section(words.assigned, lines, moreOf(lines.length, false, words.more), false));
 	}
+	if (unread.size > 0 && !retryAsked) laid.push(line(words.retry));
 	if (examples.length > 0) laid.push(line(words.footer(examples.slice(0, 2))));
 	return {
 		text: laid.map((part) => part.text).join('\n\n'),
@@ -1345,14 +1352,41 @@ export function makeBriefRunner(deps: BriefRunnerDeps): BriefRunner {
 		};
 	}
 
+	// The question a brief ends on when a section could not be read, in their language, which a yes
+	// answers by reading the brief again: none for the brief they ask for in their turn, which says
+	// how to try again in a line instead. It takes the place of the source offer.
+	function retryOf(writing: Writing, failed: readonly string[]): SourceOffer | null {
+		const { principal, session, locale, date, mayOffer } = writing;
+		if (mayOffer === null || failed.length === 0) return null;
+		const text = getMessages(locale).brief.retryAsk;
+		return {
+			text,
+			call: {
+				owner: principal.id,
+				tool: BRIEF_RETRY,
+				contract: BRIEF_RETRY,
+				domain: BRIEF_RETRY,
+				level: 'read',
+				reasons: ['consent'],
+				arguments: { date },
+				previewDigest: null,
+				correlationId: mayOffer.correlationId,
+				origin: 'event',
+				sessionId: session.id,
+				request: text
+			}
+		};
+	}
+
 	// The brief of its date, written from its reads in their zone, by the model unless admission
 	// refused it for a spent day, which the conversation keeps as the assistant's answer, in the same
 	// transaction as the instant it read the owner's mail at, when it did, the erasure of what showed
 	// the activities it named, what else ends with it, and its reads settled: the owner's brief asks
 	// them no more for its reads, and the question of their first brief closes, should it still wait.
 	// The first brief without a read the owner took back says so after it, in a line of its own, and
-	// so does the source offer it makes, last, whose call waits for their answer from then on, noted
-	// so that no brief makes it again. A request that closed unanswered with it expired, as one past
+	// so does the question it makes, last, whose call waits for their answer from then on: to read
+	// again when a read failed, which a new try may mend, or else the source offer, noted so that no
+	// brief makes it again. A request that closed unanswered with it expired, as one past
 	// its lifetime does, and counts the same.
 	async function writeBrief(
 		writing: Writing,
@@ -1363,6 +1397,10 @@ export function makeBriefRunner(deps: BriefRunnerDeps): BriefRunner {
 		const { sections, timeZone, mailsReadAt, sharesReadAt, untold } = reads;
 		const messages = getMessages(locale);
 		for (const [name, skipped] of readsOf(sections)) logSkipped(name, skipped, log);
+		const failed = readsOf(sections).flatMap(([name, read]) =>
+			!read.ok && read.reason === 'failed' ? [name] : []
+		);
+		const retry = retryOf(writing, failed);
 		const told = `${writing.told}\n${messages.brief.day(fenced(BRIEF_DATA, dataOf(date, reads)))}`;
 		const now = clock.now();
 		const moment = describeMoment(now, timeZone, locale);
@@ -1393,7 +1431,7 @@ export function makeBriefRunner(deps: BriefRunnerDeps): BriefRunner {
 		// links
 		const laid: Laid =
 			model.text === null
-				? template(sections, untold, date, locale, messages.brief.template)
+				? template(sections, untold, date, locale, messages.brief.template, retry !== null)
 				: { text: model.text, html: renderQuotedMarkdown(model.text) };
 		// The conversation keeps the brief as the owner reads it, and what its numbers, keys and emails
 		// name, as data, in place of what any earlier brief's named: not the data it was written from,
@@ -1410,7 +1448,9 @@ export function makeBriefRunner(deps: BriefRunnerDeps): BriefRunner {
 			const lines = withdrawn
 				.filter((domain) => !said.includes(domain))
 				.map((domain) => line(messages.brief.withdrawn(domain)));
-			const offer = await offerOf(tx, writing);
+			// The question to read again an earlier brief asked closes before this one asks its own
+			const retried = await endBriefRetries(tx, principal.id);
+			const offer = retry ?? (await offerOf(tx, writing));
 			const brief = [laid, ...lines, ...(offer === null ? [] : [line(offer.text)])];
 			const text = brief.map((part) => part.text).join('\n\n');
 			const stored = await keep(tx, writing, kept, text, session.messages.map(withoutReferences));
@@ -1426,12 +1466,12 @@ export function makeBriefRunner(deps: BriefRunnerDeps): BriefRunner {
 			// What the owner's quiet hours held, the brief named: no release wakes them for it
 			await eraseHeldActivities(tx, principal.id, named);
 			await settleBriefReads(tx, principal.id, withdrawn);
-			const closed = [await ending(tx), await endBriefQuestion(tx, principal.id)];
+			const closed = [await ending(tx), await endBriefQuestion(tx, principal.id), ...retried];
 			const offered =
 				offer === null
 					? null
 					: { ...offer, pendingCallId: await insertPendingCall(tx, offer.call) };
-			if (offered !== null) await noteOffer(tx, principal.id, offered.source);
+			if (offered?.source !== undefined) await noteOffer(tx, principal.id, offered.source);
 			return { text, html: brief.map((part) => part.html).join('\n'), closed, offered };
 		});
 		if (saved === null) return { kind: 'missing' };
@@ -1439,10 +1479,17 @@ export function makeBriefRunner(deps: BriefRunnerDeps): BriefRunner {
 		const { offered } = saved;
 		if (offered !== null) {
 			consentMetrics.requested(offered.call);
-			log.info(
-				{ pendingCallId: offered.pendingCallId, source: offered.source },
-				'brief offered a source'
-			);
+			if (offered.source === undefined) {
+				log.info(
+					{ pendingCallId: offered.pendingCallId, sections: failed },
+					'brief offered a retry'
+				);
+			} else {
+				log.info(
+					{ pendingCallId: offered.pendingCallId, source: offered.source },
+					'brief offered a source'
+				);
+			}
 		}
 		if (model.tokens > 0) await admission.recordUsage(principal.id, model.tokens, spending);
 		log.info(
@@ -1662,10 +1709,16 @@ export function makeBriefRunner(deps: BriefRunnerDeps): BriefRunner {
 			const waiting = await findBriefWait(tx, principal.id);
 			const question = await findBriefQuestion(tx, principal.id);
 			const asked = question?.pendingCallId === pendingCallId ? question : null;
-			const date = asked?.date ?? (waiting?.pendingCallId === pendingCallId ? waiting.date : null);
-			if (date === null) return { kind: 'missing' as const };
+			const waited =
+				asked?.date ?? (waiting?.pendingCallId === pendingCallId ? waiting.date : null);
+			// The question a brief made to read again names its date itself
+			const retrying =
+				(await findPendingCall(tx, principal.id, pendingCallId))?.tool === BRIEF_RETRY;
+			if (waited === null && !retrying) return { kind: 'missing' as const };
 			const approved = await approvePendingCall(tx, principal.id, pendingCallId);
 			if (approved === null) return { kind: 'missing' as const };
+			const date = waited ?? dateRetried(approved.arguments);
+			if (date === null) return { kind: 'missing' as const };
 			const allowed = asked === null ? [] : domainsAsked(approved.arguments);
 			for (const domain of allowed) {
 				await grantConsent(tx, principal.id, domain, 'read', input.through);
@@ -1684,6 +1737,7 @@ export function makeBriefRunner(deps: BriefRunnerDeps): BriefRunner {
 				approved,
 				date,
 				reads: asked !== null,
+				retrying,
 				allowed
 			};
 		});
@@ -1691,8 +1745,8 @@ export function makeBriefRunner(deps: BriefRunnerDeps): BriefRunner {
 		const { actions, locale, session, approved, date } = opened;
 		const log = input.log.child({ session: session.id, principal: principal.id });
 		const id = briefId(principal.id, date);
-		// A question the owner's turn asked was the brief they asked for
-		const restOfDay = approved.origin === 'owner';
+		// A question the owner's turn asked was the brief they asked for, as is their yes to read again
+		const restOfDay = approved.origin === 'owner' || opened.retrying;
 		const writing: Writing = {
 			principal,
 			session,
@@ -1715,6 +1769,19 @@ export function makeBriefRunner(deps: BriefRunnerDeps): BriefRunner {
 			sessionId: session.id,
 			log
 		};
+		if (opened.retrying) {
+			const answered = (tx: Tx): Promise<void> => markReplayed(tx, pendingCallId);
+			return goOut(
+				writing,
+				context,
+				null,
+				async (tx) => {
+					await answered(tx);
+					return null;
+				},
+				answered
+			);
+		}
 		if (opened.reads) {
 			log.info({ pendingCallId, domains: opened.allowed }, 'brief reads allowed');
 			// The owner is there to answer the question about their permission, should the broker ask it
