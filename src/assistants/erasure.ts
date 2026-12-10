@@ -13,11 +13,12 @@ import { markAssistantDeleted, type AssistantRecord } from './repository.js';
 // what they chose of their brief and the zone
 // of their calendar, the activities their quiet hours hold, the mentions of them it waits to wake
 // them for, the reminders of their delegation, what
-// it told them of their sessions, the question it asked them about their identity with their
+// it told them of their sessions, what the anonymous statistics counted of them and had not told
+// yet, the question it asked them about their identity with their
 // answer, and the jobs that would still run for it. Its record stays, marked deleted, with the
 // language its owner chose, and its rooms leave the index, the encrypted conversations it read for
 // its owner with them. What a new assistant needs or must not lose stays: the Matrix account, its
-// device and keys, as a Matrix identifier is never reused, the owner's quota counters, the channels
+// device and keys, as a Matrix identifier is never reused, the owner's token counters, the channels
 // they took out of the suggestions and whether they
 // want them at all, which they chose for themselves, the identity the harness pinned for them and
 // the one it saw last, and what keeps the next assistant from taking anything twice: the wake-ups,
@@ -43,6 +44,8 @@ export async function eraseAssistant(
 	// it writes: such a write that came first is erased below, and one that comes later finds its
 	// conversation gone and keeps nothing
 	await tx.sql`delete from sessions where owner = ${owner}`;
+	// What they wrote and it answered, counted for the statistics: their tokens stay, as a quota
+	await tx.sql`update usage_daily set messages = 0, answers = 0 where owner = ${owner}`;
 	await tx.sql`delete from memory_entries where owner = ${owner}`;
 	await tx.sql`delete from skills where owner = ${owner} and scope = 'user'`;
 	// The calls that wait for the owner go before the permissions, which a yes grants under the lock

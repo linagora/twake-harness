@@ -82,6 +82,18 @@ export async function recordSuggestion(
 			${suggestion.endsAt}, ${suggestion.attempt})`;
 }
 
+// Why the owner refused a suggestion, kept until the purge counts it, for the statistics
+export async function recordRefusalReason(
+	tx: Tx,
+	owner: string,
+	pendingCallId: string,
+	reason: 'another_time' | 'not_useful'
+): Promise<void> {
+	await tx.sql`
+		update suggestions set refusal_reason = ${reason}
+		where owner = ${owner} and pending_call_id = ${pendingCallId}`;
+}
+
 export async function findSuggestion(
 	tx: Tx,
 	owner: string,

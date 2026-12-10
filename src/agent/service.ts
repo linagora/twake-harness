@@ -120,6 +120,7 @@ import {
 import type { AvailabilityPayload } from '../suggestions/availability.js';
 import { makeDecisionModel } from '../suggestions/sort.js';
 import { callerOf } from './attribution.js';
+import { failureOf } from '../wakeups/logs.js';
 
 export type SessionTarget =
 	| { readonly kind: 'new' }
@@ -722,10 +723,27 @@ export function makeAgentService(deps: AgentServiceDeps): AgentService {
 		// a call spends its owner's day as their words do, whatever turn froze the call.
 		const decision = await admission.admit(principal.id, input.origin ?? 'owner');
 		if (!decision.ok) return { kind: 'busy', ...decision.refusal };
+		let result: OwnerTurnResult;
 		try {
-			return await gate.run(principal.id, () => runAdmittedTurn(input));
+			result = await gate.run(principal.id, () => runAdmittedTurn(input));
 		} finally {
 			decision.release();
+		}
+		if (result.kind === 'ok') await countExchange(input);
+		return result;
+	}
+
+	// The one place a turn is counted for the statistics: when it ended well, and was the owner's own
+	// words or the answer to their yes, never what their assistant did on its own. A failure to
+	// count is no failure of the turn, and its line names nothing of it.
+	async function countExchange(input: OwnerTurnInput): Promise<void> {
+		const own = input.origin === undefined || input.origin === 'owner';
+		const message = own && input.message !== null;
+		if (!message && input.resume === undefined) return;
+		try {
+			await admission.recordExchange(input.principal.id, { message });
+		} catch (err: unknown) {
+			input.log.warn({ err: failureOf(err) }, 'statistics not counted');
 		}
 	}
 

@@ -67,6 +67,7 @@ import {
 	muteRoomFor,
 	readCallArguments,
 	readSettings,
+	recordRefusalReason,
 	writeEnabled,
 	writeSettings
 } from './suggestions/repository.js';
@@ -1069,6 +1070,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 							await muteRoomFor(tx, principal.id, suggestion.roomId, NOT_USEFUL_MUTE_MS);
 						}
 						if (!(await answerPendingCall(tx, principal.id, id, 'refused', answerId))) return false;
+						// Kept only now that this refusal decided the call: a reason that comes after another
+						// answer decides nothing
+						if (suggestion !== null && reason !== undefined && config.statistics !== null) {
+							await recordRefusalReason(tx, principal.id, id, reason);
+						}
 						// A no to the question of the owner's first brief stops their brief, as in the chat,
 						// and a no to the source offer a brief made is their choice not to listen there
 						await refuseBriefQuestion(tx, principal.id, id);
