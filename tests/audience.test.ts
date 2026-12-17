@@ -63,3 +63,69 @@ describe('without audiences to answer a call', () => {
 		expect(await statusOf(h, h.issuer.audience, 'POST', `${UNKNOWN_CALL}/refuse`)).toBe(404);
 	});
 });
+
+describe('the audiences of client applications', () => {
+	let h: TestHarness;
+	beforeAll(async () => {
+		h = await startTestHarness({
+			env: {
+				AUTH_CLIENT_AUDIENCES: 'twake-mail, other-client',
+				AUTH_ANSWER_AUDIENCES: 'twakespace'
+			}
+		});
+	});
+	afterAll(async () => {
+		await h.close();
+	});
+
+	it("lets a token of one of them hold the owner's conversation, and nothing else", async () => {
+		expect(h.config.auth.clientAudiences).toEqual(['twake-mail', 'other-client']);
+		expect(await statusOf(h, 'twake-mail', 'POST', '/v1/chat')).toBe(400);
+		expect(await statusOf(h, 'other-client', 'GET', '/v1/pending-calls')).toBe(200);
+		expect(await statusOf(h, 'twake-mail', 'POST', `${UNKNOWN_CALL}/approve`)).toBe(404);
+		expect(await statusOf(h, 'twake-mail', 'POST', `${UNKNOWN_CALL}/refuse`)).toBe(404);
+		for (const url of [
+			'/v1/me',
+			'/v1/skills',
+			'/v1/memory',
+			'/v1/suggestions/settings',
+			'/v1/consents',
+			'/v1/assistants/me'
+		]) {
+			expect(await statusOf(h, 'twake-mail', 'GET', url)).toBe(401);
+		}
+		expect(await statusOf(h, 'twake-mail', 'POST', '/v1/tool')).toBe(401);
+		expect(
+			await statusOf(h, 'twake-mail', 'POST', '/v1/provisioning/assistants/a@b.c/recover')
+		).toBe(401);
+	});
+
+	it('keeps the answer audiences to the answer routes, and takes the harness audience everywhere', async () => {
+		expect(await statusOf(h, 'twakespace', 'POST', `${UNKNOWN_CALL}/approve`)).toBe(404);
+		expect(await statusOf(h, 'twakespace', 'POST', '/v1/chat')).toBe(401);
+		expect(await statusOf(h, 'somebody-else', 'POST', '/v1/chat')).toBe(401);
+		expect(await statusOf(h, h.issuer.audience, 'GET', '/v1/me')).toBe(200);
+	});
+
+	it('keeps the principal the subject of the token, as for the harness audience', async () => {
+		const token = await h.issuer.mint({ sub: 'alice@test.local', aud: 'twake-mail' });
+		const res = await h.app.inject({
+			method: 'GET',
+			url: '/v1/pending-calls',
+			headers: { authorization: `Bearer ${token}` }
+		});
+		expect(res.json()).toEqual({ pending_calls: [] });
+	});
+});
+
+describe('without audiences of client applications', () => {
+	it('is empty by default', async () => {
+		const h = await startTestHarness();
+		try {
+			expect(h.config.auth.clientAudiences).toEqual([]);
+			expect(await statusOf(h, 'twake-mail', 'POST', '/v1/chat')).toBe(401);
+		} finally {
+			await h.close();
+		}
+	});
+});

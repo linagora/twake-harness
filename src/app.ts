@@ -148,6 +148,17 @@ const ANSWER_ROUTES: ReadonlySet<string> = new Set([
 	'/v1/pending-calls/:id/refuse'
 ]);
 
+// The routes where a token of one of AUTH_CLIENT_AUDIENCES is accepted: the owner's conversation
+// with their assistant from a client application, the turn, the calls that wait and the answers
+const CLIENT_ROUTES: ReadonlySet<string> = new Set([
+	'/v1/chat',
+	'/v1/pending-calls',
+	...ANSWER_ROUTES
+]);
+
+// The same routes by the path a browser asks for, as a preflight matches no route
+const CLIENT_PATH = /^\/v1\/(chat|pending-calls(\/[^/]+\/(approve|refuse))?)$/;
+
 const suggestionSettingsSchema = z
 	.object({
 		enabled: z.boolean(),
@@ -271,14 +282,22 @@ function principalOf(request: FastifyRequest): Principal {
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 	const { config, db } = options;
 	const authenticate = options.authenticator ?? makeJwtAuthenticator(config.auth);
-	const authenticateAnswer =
-		options.authenticator ??
-		(config.auth.answerAudiences.length === 0
-			? authenticate
-			: makeJwtAuthenticator({
-					...config.auth,
-					audience: [config.auth.audience, ...config.auth.answerAudiences]
-				}));
+	function authenticatorFor(audiences: readonly string[]): typeof authenticate {
+		return (
+			options.authenticator ??
+			(audiences.length === 0
+				? authenticate
+				: makeJwtAuthenticator({
+						...config.auth,
+						audience: [config.auth.audience, ...audiences]
+					}))
+		);
+	}
+	const authenticateAnswer = authenticatorFor([
+		...config.auth.answerAudiences,
+		...config.auth.clientAudiences
+	]);
+	const authenticateClient = authenticatorFor(config.auth.clientAudiences);
 
 	async function loadPrincipal(principal: Principal): Promise<PrincipalRecord> {
 		return withPrincipal(db, principal, (tx) => ensurePrincipal(tx, principal));
@@ -413,6 +432,26 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 	app.addHook('onSend', async (request, reply) => {
 		reply.header(REQUEST_ID_HEADER, request.id);
 	});
+
+	// A browser application of an allowed origin may call the conversation routes: its preflight is
+	// answered here, before the gateway's secret, which a browser cannot carry; no credentials, as the
+	// token travels in Authorization
+	if (config.corsAllowedOrigins.length > 0) {
+		const allowed = new Set(config.corsAllowedOrigins);
+		app.addHook('onRequest', async (request, reply) => {
+			const origin = request.headers.origin;
+			if (origin === undefined || !allowed.has(origin)) return;
+			if (!CLIENT_PATH.test(request.url.split('?')[0] ?? '')) return;
+			reply.header('Access-Control-Allow-Origin', origin).header('Vary', 'Origin');
+			if (request.method !== 'OPTIONS') return;
+			return reply
+				.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+				.header('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+				.header('Access-Control-Max-Age', '600')
+				.code(204)
+				.send();
+		});
+	}
 
 	// Behind the gateway only: when a shared secret is set, every request of the API carries it,
 	// which the gateway injects and nobody else knows; the health check and the metrics stay open
@@ -626,10 +665,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 		async (scope) => {
 			// Identity is settled before any other work: a refused token never reaches the database.
 			scope.addHook('preHandler', async (request: FastifyRequest, reply) => {
-				const answering = ANSWER_ROUTES.has(request.routeOptions.url ?? '');
-				const result = await (answering ? authenticateAnswer : authenticate)(
-					request.headers.authorization
-				);
+				const route = request.routeOptions.url ?? '';
+				const authenticateRoute = ANSWER_ROUTES.has(route)
+					? authenticateAnswer
+					: CLIENT_ROUTES.has(route)
+						? authenticateClient
+						: authenticate;
+				const result = await authenticateRoute(request.headers.authorization);
 				if (!result.ok) {
 					request.log.info({ reason: result.reason }, 'request refused');
 					return reply.code(401).send({ error: 'invalid token' });

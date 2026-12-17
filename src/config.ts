@@ -44,7 +44,13 @@ export interface Config {
 		// those of Twake Space's buttons: accepted on /v1/pending-calls/:id/approve and /refuse, and
 		// on no other route
 		readonly answerAudiences: readonly string[];
+		// The audiences of the client applications whose users hold their conversation with their
+		// assistant through the API, such as Twake Mail's: accepted on /v1/chat and /v1/pending-calls
+		// (the list, the approve and the refuse), and on no other route
+		readonly clientAudiences: readonly string[];
 	};
+	// The exact origins a browser application may call the conversation routes from
+	readonly corsAllowedOrigins: readonly string[];
 	readonly apisix: {
 		readonly baseUrl: URL;
 		readonly consumerKey: string;
@@ -221,6 +227,8 @@ const envSchema = z.object({
 	AUTH_ISSUER: z.string().min(1),
 	AUTH_AUDIENCE: z.string().min(1),
 	AUTH_ANSWER_AUDIENCES: z.string().default(''),
+	AUTH_CLIENT_AUDIENCES: z.string().default(''),
+	CORS_ALLOWED_ORIGINS: z.string().default(''),
 	APISIX_BASE_URL: z.url(),
 	APISIX_CONSUMER_KEY: z.string().min(1),
 	// The Twake gateway the model calls go to instead of APISIX's llm route, and the key it gave
@@ -545,8 +553,10 @@ export function loadConfig(env: Env): Config {
 			jwksUrl: new URL(values.AUTH_JWKS_URL),
 			issuer: values.AUTH_ISSUER,
 			audience: values.AUTH_AUDIENCE,
-			answerAudiences: listOf(values.AUTH_ANSWER_AUDIENCES)
+			answerAudiences: listOf(values.AUTH_ANSWER_AUDIENCES),
+			clientAudiences: listOf(values.AUTH_CLIENT_AUDIENCES)
 		},
+		corsAllowedOrigins: listOf(values.CORS_ALLOWED_ORIGINS),
 		apisix,
 		llm: {
 			route,

@@ -24,7 +24,7 @@ An owner gets their assistant from Twake Chat, in one of two ways.
 
   The creator also answers `/mybot`, `/rename <name>`, `/delete` and `/help`.
 
-- **From their client.** A client such as Twake Chat can ask a provisioner it trusts, such as the identity server it signs its users in with, to give them their assistant through the [provisioning API](docs/provisioning-api.md), without the creator conversation. That assistant takes its owner's first name, « Michel-Marie's assistant », and greets them in the first room they open with it.
+- **From their client.** A client such as Twake Chat can ask a provisioner it trusts, such as the identity server it signs its users in with, to give them their assistant through the [provisioning API](docs/provisioning-api.md), without the creator conversation. That assistant takes its owner's first name, « Michel-Marie's assistant », and greets them in the first room they open with it. A client application such as Twake Mail can also hold a conversation with the owner's assistant through the API (`POST /v1/chat`, and the yes or no to a call that waits, with the owner's token of that client), where the deployment names its audience and its origin.
 
 An assistant has one owner, and an owner one assistant. For now it works in direct rooms only, its owner and itself: everyone else in a room would read what it writes its owner, so it declines a room where anyone else is. The one exception is a listened conversation, which it reads and never writes in (see [Meetings proposed from a conversation](#meetings-proposed-from-a-conversation)). A mode for rooms with others is to come (#79).
 

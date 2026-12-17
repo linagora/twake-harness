@@ -41,6 +41,13 @@ config:
   # such as twakespace for Twake Space's buttons: on the approve and refuse routes of the pending
   # calls, and on no other route; empty for none
   authAnswerAudiences: ''
+  # The audiences, comma separated, of the client applications whose owners talk with their assistant
+  # through the API, such as twake-mail: on /v1/chat and /v1/pending-calls, and on no other route;
+  # empty for none
+  authClientAudiences: ''
+  # The exact origins, comma separated, of the browser applications that may call those routes;
+  # leave empty when the gateway answers CORS
+  corsAllowedOrigins: ''
   # The APISIX address the harness calls for everything: llm (unless llmGatewayUrl is set), matrix,
   # openbao, contracts, audit
   apisixBaseUrl: ''
