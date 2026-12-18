@@ -133,6 +133,28 @@ describe('a decision model tells the messages of channels that arrange a meeting
 		expect(h.apisix.llm.calls.length).toBe(before);
 	});
 
+	it('sends the model a message the words would not catch, when the decision model is more likely than not sure of it', async () => {
+		h.apisix.llm.probabilities = { meeting: 0.6 };
+		const before = h.apisix.llm.calls.length;
+		await say(bob, 'Et si on se retrouvait autour d’un café ?');
+		await say(alice, 'Mardi prochain, pourquoi pas.');
+		// One turn for each of the two who wrote: both are owners of an assistant
+		await until(() => h.apisix.llm.calls.length >= before + 2);
+		// Let the turns of the other who wrote end, so that none is taken for one of the next case
+		await sleep(3000);
+	});
+
+	it('sends the model nothing for a message the words would not catch, when the decision model doubts it', async () => {
+		h.apisix.llm.probabilities = { meeting: 0.4 };
+		const sorted = h.apisix.llm.sorts.length;
+		const before = h.apisix.llm.calls.length;
+		await say(bob, 'Et si on prenait un thé ?');
+		await say(alice, 'Jeudi prochain, peut-être.');
+		await until(() => h.apisix.llm.sorts.length > sorted);
+		await sleep(3000);
+		expect(h.apisix.llm.calls.length).toBe(before);
+	});
+
 	it('falls back on the words when the decision model answers what was not asked', async () => {
 		// A probability out of bounds is no answer
 		h.apisix.llm.probabilities = { meeting: 3 };
