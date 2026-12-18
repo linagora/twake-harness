@@ -237,6 +237,64 @@ describe("my assistant sends me the platform's consent link, and tries again onc
 		expect(r.h.apisix.contracts.calls).toHaveLength(1);
 	});
 
+	it('treats a plain 401 from a contract like an expired permission: the consent link and my yes or no, and the model never shown the 401', async () => {
+		// The gateway answers 401 with nothing that says why; the model would invent a cause
+		broker = { status: 401, body: { message: 'Unauthorized' } };
+		r.h.apisix.llm.script = (request) =>
+			request.messages.at(-1)?.role === 'tool'
+				? { content: `Tool: ${request.messages.at(-1)?.content ?? ''}` }
+				: { toolCalls: call('search_tasks', { q: 'budget' }) };
+		const seen = requestsIn(r).length;
+		const modelCalls = r.h.apisix.llm.calls.length;
+		await r.client.sendText(r.room, 'Find the budget in my tasks');
+		const request = await nextRequestIn(r, seen);
+		expect(request.body).toBe(EXPIRED('tasks'));
+		expect(request.content['formatted_body']).toContain(`href="${ALICE_CONSENT_URL}"`);
+		await r.requestAskedIn(request.eventId, 'tasks');
+		await sleep(1000);
+		expect(r.h.apisix.llm.calls).toHaveLength(modelCalls + 1);
+		expect(r.saying('Tool:')).toHaveLength(0);
+		const waits = r.h.logLines().filter((l) => l['msg'] === 'contract call waits for its owner');
+		expect(waits.at(-1)).toMatchObject({ tool: 'search_tasks', reasons: ['delegation'] });
+		expect(await delegationRequests(r, 'tasks')).toBeGreaterThanOrEqual(1);
+	});
+
+	it('treats a 401 with an empty body, or a problem whose code is unknown, the same way', async () => {
+		const unknown: ContractReply = {
+			status: 401,
+			body: {
+				type: 'urn:twake:problem:something_new',
+				title: 'Unauthorized',
+				status: 401,
+				code: 'something_new'
+			}
+		};
+		for (const reply of [{ status: 401, body: null }, unknown] as ContractReply[]) {
+			broker = reply;
+			r.h.apisix.llm.script = modelUsing('search_notes', { q: 'minutes' });
+			const seen = requestsIn(r).length;
+			await r.client.sendText(r.room, 'Find the minutes in my notes');
+			const request = await nextRequestIn(r, seen);
+			expect(request.body).toBe(EXPIRED('notes'));
+		}
+	});
+
+	it('still leaves a 403 without a code to the model, as data, and asks me nothing', async () => {
+		broker = { status: 403, body: { message: 'Forbidden' } };
+		r.h.apisix.llm.script = (request) => {
+			const last = request.messages.at(-1);
+			return last?.role === 'tool'
+				? { content: `Tool: ${last.content ?? ''}` }
+				: { toolCalls: call('search_photos', { q: 'party' }) };
+		};
+		const asked = requestsIn(r).length;
+		const told = r.saying('Tool:').length;
+		await r.client.sendText(r.room, 'Look for the party in my photos');
+		const read = await r.nextSaying('Tool:', told);
+		expect(read).toContain('"status":403');
+		expect(requestsIn(r)).toHaveLength(asked);
+	});
+
 	it("shows me the platform's own consent link, never the one a refusal carries", async () => {
 		broker = brokerRefusal('delegation_missing', FAKED_LINK);
 		r.h.apisix.llm.script = modelUsing('search_photos', { q: 'party' });

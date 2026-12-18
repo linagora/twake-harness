@@ -45,10 +45,13 @@ export function readProblemCode(body: unknown): DelegationCode | null {
 // 9457 problem that says why in its code, with the status that code comes with. Nothing else of it
 // is read but the scope a Space token lacks, which only picks among the harness's own words: a
 // contract could write the same answer, so neither the link it carries nor any of its text is ever
-// shown to the owner.
+// shown to the owner. A 401 that names no code the harness knows is read as an expired permission:
+// the gateway or an application refusing the owner's token without saying why leaves the model to
+// invent a cause, and giving the permission again is the only fix the owner can make.
 export function readDelegationRefusal(status: number, body: unknown): DelegationRefusal | null {
 	const code = readProblemCode(body);
-	if (code === null || DELEGATION_REFUSALS[code].status !== status) return null;
+	if (code === null) return status === 401 ? { code: 'delegation_expired', scope: null } : null;
+	if (DELEGATION_REFUSALS[code].status !== status) return null;
 	const scope =
 		code === 'space_scope_missing' && typeof body === 'object' && body !== null && 'scope' in body
 			? body.scope

@@ -363,4 +363,22 @@ describe('my brief gives way to the question about my permission when the platfo
 		expect(said().slice(seen)).toEqual([question, again, brief]);
 		expect(briefCalls().slice(calls)).toHaveLength(1);
 	});
+
+	it('gives way to the question, as for an expired permission, when the gateway answers my day read with a plain 401', async () => {
+		const seen = said().length;
+		const calls = briefCalls().length;
+		const reads = calendarReads().length;
+		broker = { status: 401, body: { message: 'Unauthorized' } };
+		// Monday 26 October at eight in Paris, after the clocks went back
+		await pass('2026-10-26T07:00:00Z');
+		const question = await nextSaid(seen);
+		expect(question.body).toBe(EXPIRED);
+		expect(question.content['formatted_body']).toContain(`href="${ALICE_CONSENT_URL}"`);
+		await r.requestAskedIn(question.eventId, 'calendar');
+		expect(question.content[BRIEF_CONTENT_KEY]).toBeUndefined();
+		expect(queriesSince(reads)).toEqual([readOf('2026-10-26')]);
+		await sleep(1000);
+		expect(said().slice(seen)).toEqual([question]);
+		expect(briefCalls().slice(calls)).toHaveLength(0);
+	});
 });
