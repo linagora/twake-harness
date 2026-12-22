@@ -320,6 +320,8 @@ export type OwnerTurnResult =
 			readonly request?: OwnerRequest;
 			// The brief the owner asked for, when the turn ended on it
 			readonly brief?: TurnBrief;
+			// The question of the assistant the turn ended on, which a client shows apart
+			readonly asked?: { readonly text: string; readonly options: readonly string[] };
 			// The turn reached one of its limits before it answered: there is more to do
 			readonly atLimit?: true;
 			// A turn an activity woke found nothing useful to say: its answer is empty, for nobody
@@ -1139,6 +1141,7 @@ export function makeAgentService(deps: AgentServiceDeps): AgentService {
 					...(turn.pendingCallId === undefined ? {} : { pendingCallId: turn.pendingCallId }),
 					...(turn.request === undefined ? {} : { request: turn.request }),
 					...(turn.brief === undefined ? {} : { brief: turn.brief }),
+					...(turn.asked === undefined ? {} : { asked: turn.asked }),
 					...(turn.atLimit === true ? { atLimit: true } : {}),
 					...(turn.silent === true ? { silent: true } : {})
 				};

@@ -46,7 +46,16 @@ const USER_MARKER = 'USER-MARKER-7f3a';
 const ANSWER_MARKER = 'ANSWER-MARKER-91c2';
 const REASONING_MARKER = 'REASONING-MARKER-4d8e';
 const TOOL_MARKER = 'TOOL-MARKER-b6a0';
-const MARKERS = [USER_MARKER, ANSWER_MARKER, REASONING_MARKER, TOOL_MARKER];
+const OPTION_MARKER = 'OPTION-MARKER-2c5d';
+const FOUND_MARKER = 'FOUND-MARKER-8e17';
+const MARKERS = [
+	USER_MARKER,
+	ANSWER_MARKER,
+	REASONING_MARKER,
+	TOOL_MARKER,
+	OPTION_MARKER,
+	FOUND_MARKER
+];
 
 async function chat(h: TestHarness, message: string): Promise<number> {
 	const res = await h.app.inject({
@@ -72,7 +81,11 @@ async function converse(h: TestHarness): Promise<void> {
 				type: 'function',
 				function: {
 					name: 'clarify',
-					arguments: JSON.stringify({ question: `which one ${TOOL_MARKER}?` })
+					arguments: JSON.stringify({
+						question: `which one ${TOOL_MARKER}?`,
+						options: [`first ${OPTION_MARKER}`, 'second'],
+						found: `found ${FOUND_MARKER}`
+					})
 				}
 			}
 		]

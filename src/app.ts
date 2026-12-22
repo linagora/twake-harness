@@ -387,7 +387,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 			result.pendingCallId === undefined
 				? null
 				: await pendingCallView(principal, result.pendingCallId);
-		return pending === null ? answer : { ...answer, pending_call: pending };
+		const asked = result.asked === undefined ? answer : { ...answer, question: result.asked };
+		return pending === null ? asked : { ...asked, pending_call: pending };
 	}
 	const app = Fastify({
 		logger: {

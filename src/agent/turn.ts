@@ -55,11 +55,14 @@ import {
 	sortRequest
 } from './verify.js';
 import {
+	askedAnswer,
 	comesFromOthers,
 	runTool,
 	toolCallStatus,
+	type AskedQuestion,
 	type ToolCallStatus,
 	type ToolContext,
+	type ToolOutcome,
 	type ToolRegistry,
 	type TurnBrief
 } from './tools.js';
@@ -162,6 +165,8 @@ export interface TurnOutput {
 	readonly request?: OwnerRequest;
 	// The brief the owner asked for, when the turn ended on it
 	readonly brief?: TurnBrief;
+	// The question the turn ended on, when it ended on one of the assistant's own
+	readonly asked?: { readonly text: string; readonly options: readonly string[] };
 	// The turn reached one of its limits before it answered: there is more to do
 	readonly atLimit?: true;
 }
@@ -187,6 +192,15 @@ function countCharacters(messages: readonly LlmMessage[]): number {
 	let total = 0;
 	for (const message of messages) total += computeMessageSize(message);
 	return total;
+}
+
+// What a turn was given: the system prompt, the owner's words and the results, never the
+// assistant's own earlier answers, which are no data
+function givenIn(messages: readonly LlmMessage[]): string {
+	return messages
+		.filter((said) => said.role !== 'assistant')
+		.map((said) => said.content ?? '')
+		.join('\n');
 }
 
 // What the model reads for a call it made after one that ended the turn
@@ -430,7 +444,10 @@ const TurnState = Annotation.Root({
 	atLimit: Annotation<boolean>(),
 	pendingCallId: Annotation<string | undefined>(),
 	request: Annotation<OwnerRequest | undefined>(),
-	brief: Annotation<TurnBrief | undefined>()
+	brief: Annotation<TurnBrief | undefined>(),
+	// The question of the assistant the turn ended on: its words are written to the owner by
+	// the report, after what was found has been checked
+	asking: Annotation<AskedQuestion | undefined>()
 });
 
 type TurnStep = typeof TurnState.State;
@@ -712,8 +729,28 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
 	const act = inLane();
 	// It may ask for something to be done: the model has every tool, and a write waits for a yes
 	const unsure = inLane(
-		'The user may be asking you to do something in their applications, or not. If you judge that they are, do it: they will be asked to confirm. If not, answer them.'
+		'The user may be asking you to do something in their applications, or not. If you judge that they are, do it: they will be asked to confirm. When what to do it to, or what to put in it, is ambiguous, ask them with clarify first. If not, answer them.'
 	);
+
+	// The task keys a question or its choices name that the turn was never given. They cannot be
+	// written again as an answer is, since a choice is what the owner may pick: the model asks again.
+	function inventedKeys(
+		{ asked }: ToolOutcome,
+		said: readonly LlmMessage[],
+		state: TurnStep
+	): readonly string[] {
+		if (
+			asked === undefined ||
+			input.grounding?.mode !== 'on' ||
+			comesFromOthers(input.context.origin)
+		) {
+			return [];
+		}
+		return unfoundedKeys(
+			[asked.text, ...asked.options].join('\n'),
+			givenIn([systemFor(state), ...past, ...said])
+		);
+	}
 
 	// Runs the calls of the model's last answer, in their order, up to the limit of the message
 	async function tools(state: TurnStep): Promise<TurnUpdate> {
@@ -792,12 +829,22 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
 			}
 			if (tool !== null && args !== null) actions += 1;
 			const started = performance.now();
-			const outcome =
+			const ran: ToolOutcome =
 				tool === null
 					? { result: { error: `unknown tool ${call.function.name}` } }
 					: args === null
 						? { result: { error: 'arguments are not valid JSON' } }
 						: await runTool(tool, args, callContext);
+			const invented = inventedKeys(ran, [...state.messages, ...messages], state);
+			const outcome: ToolOutcome =
+				invented.length === 0
+					? ran
+					: {
+							result: {
+								error: 'ungrounded_question',
+								hint: `The user did not see this question: ${invented.join(', ')} is in none of the data you were given. Ask again with what the data holds.`
+							}
+						};
 			const status: ToolCallStatus =
 				tool === null
 					? 'unknown_tool'
@@ -828,6 +875,12 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
 			if (outcome.final !== undefined) {
 				// The calls the model made after this one never run
 				messages.push(...skippedAnswers(calls.slice(index + 1), NOT_RUN));
+				if (outcome.asked !== undefined) {
+					// What was found is checked as an answer is; the report then writes the whole
+					// message to the conversation, once
+					const found = outcome.asked.found ?? null;
+					return { ...kept(), answer: found ?? '', draft: found, asking: outcome.asked };
+				}
 				// The conversation keeps a request as the model may read it: without what an application
 				// said of the call, which only its owner reads
 				messages.push({
@@ -928,13 +981,7 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
 	}> {
 		const started = performance.now();
 		const seen = [systemFor(state), ...past, ...state.messages];
-		// What the turn was given: the system prompt, the owner's words and the results, never the
-		// assistant's own earlier answers, which are no data
-		const given = seen
-			.filter((said) => said.role !== 'assistant')
-			.map((said) => said.content ?? '')
-			.join('\n');
-		const keys = unfoundedKeys(words, given);
+		const keys = unfoundedKeys(words, givenIn(seen));
 		const sentences = sentencesOf(words, input.locale);
 		const results = withoutRoutePlans(state.messages)
 			.filter((said) => said.role === 'tool')
@@ -1119,7 +1166,11 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
 		]
 			.filter((part) => part.length > 0)
 			.join('\n\n');
-		return { answer: words, messages: [{ role: 'assistant', content: words }] };
+		const answer =
+			state.asking === undefined
+				? words
+				: askedAnswer(words, state.asking.text, state.asking.options);
+		return { answer, messages: [{ role: 'assistant', content: answer }] };
 	}
 
 	// The step where the model thinks, in this turn; a turn that spent its tokens has no call left
@@ -1173,8 +1224,17 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
 		// What a call answered returns to the turn's own lane
 		.addConditionalEdges(
 			'tools',
-			(state) => (state.answer !== null ? END : state.notRun > 0 ? 'wrapUp' : thinker(state)),
-			[...THINKERS, 'wrapUp', END]
+			(state) =>
+				state.asking !== undefined
+					? state.draft === null
+						? 'report'
+						: 'ground'
+					: state.answer !== null
+						? END
+						: state.notRun > 0
+							? 'wrapUp'
+							: thinker(state),
+			[...THINKERS, 'wrapUp', 'ground', 'report', END]
 		)
 		.addEdge('ground', 'verify')
 		.addEdge('verify', 'report')
@@ -1228,7 +1288,8 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
 			atLimit: false,
 			pendingCallId: undefined,
 			request: undefined,
-			brief: undefined
+			brief: undefined,
+			asking: undefined
 		},
 		// Every model answer that calls tools runs at least one of them, so the limit of tool calls
 		// bounds the walk: two steps for each, and those of the sorting, the plan, the answer past
@@ -1255,6 +1316,9 @@ export async function runTurn(deps: TurnDeps, input: TurnInput): Promise<TurnOut
 		...(end.pendingCallId === undefined ? {} : { pendingCallId: end.pendingCallId }),
 		...(end.request === undefined ? {} : { request: end.request }),
 		...(end.brief === undefined ? {} : { brief: end.brief }),
+		...(end.asking === undefined
+			? {}
+			: { asked: { text: end.asking.text, options: end.asking.options } }),
 		...(end.atLimit ? { atLimit: true as const } : {})
 	};
 }
