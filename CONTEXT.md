@@ -106,6 +106,10 @@ _Avoid_: free/busy sharing, calendar access
 The one meeting, with its time, title and invitees, that a suggestion puts to the organizer for a yes or a no.
 _Avoid_: offer, option
 
+**Meeting slot search**:
+What Twake Calendar asks of the harness when its user looks for a time for people they chose: Calendar sends the busy ranges its user may already read, the harness reads no calendar and keeps nothing, and its code ranks at most three slots. The model reads the user's sentence and the names alone.
+_Avoid_: availability request (what one assistant asks another), free/busy query
+
 **Personal calendar**:
 A calendar its owner owns, as opposed to one shared with them or a resource's.
 _Avoid_: agenda

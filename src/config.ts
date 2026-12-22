@@ -45,8 +45,8 @@ export interface Config {
 		// on no other route
 		readonly answerAudiences: readonly string[];
 		// The audiences of the client applications whose users hold their conversation with their
-		// assistant through the API, such as Twake Mail's: accepted on /v1/chat and /v1/pending-calls
-		// (the list, the approve and the refuse), and on no other route
+		// assistant through the API, such as Twake Mail's: accepted on /v1/chat, /v1/meeting-slots and
+		// /v1/pending-calls (the list, the approve and the refuse), and on no other route
 		readonly clientAudiences: readonly string[];
 	};
 	// The exact origins a browser application may call the conversation routes from

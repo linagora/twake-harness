@@ -3,8 +3,10 @@ import { ORGANIZATION_PRINCIPAL } from '../principals/principal.js';
 import type { SpendingOrigin } from './admission.js';
 
 // What a model call is made for: what spends its owner's day, which is the origin admission already
-// tells, or the sorting of the messages of a channel, which no owner asked for and no turn holds
-export type CallOrigin = SpendingOrigin | 'room-sort';
+// tells, or the sorting of the messages of a channel, which no owner asked for and no turn holds, or
+// the reading of the sentence of a search for a meeting slot, which the owner's words start but no
+// turn holds
+export type CallOrigin = SpendingOrigin | 'room-sort' | 'meeting-slots';
 
 // The service detail and the initiator of each origin, as the services of the AI quota contracts
 // name the harness's: a turn the owner started, the wake-up of an activity, a suggestion, the
@@ -16,7 +18,8 @@ const NAMES_OF_ORIGIN = {
 	event: { serviceDetail: 'harness.wakeup', initiator: 'system' },
 	suggestion: { serviceDetail: 'harness.suggestion', initiator: 'system' },
 	brief: { serviceDetail: 'harness.brief', initiator: 'system' },
-	'room-sort': { serviceDetail: 'harness.room-sort', initiator: 'system' }
+	'room-sort': { serviceDetail: 'harness.room-sort', initiator: 'system' },
+	'meeting-slots': { serviceDetail: 'harness.meeting-slots', initiator: 'user' }
 } as const satisfies Record<CallOrigin, Pick<Attribution, 'serviceDetail' | 'initiator'>>;
 
 const ADDRESS = /^[^\s@]+@[^\s@]+$/;

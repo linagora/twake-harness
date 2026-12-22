@@ -9,7 +9,8 @@ import Fastify, {
 
 import { z } from 'zod';
 
-import type { Clock } from './agent/clock.js';
+import { callerOf } from './agent/attribution.js';
+import { SYSTEM_CLOCK, type Clock } from './agent/clock.js';
 import { readMeeting } from './agent/suggestion.js';
 import { makeAgentService, type AgentService, type OwnerTurnResult } from './agent/service.js';
 import { runTool, toolCallStatus, WITHDRAW_OWN_CONSENTS } from './agent/tools.js';
@@ -44,7 +45,7 @@ import {
 import { readJsonColumn, withPrincipal, type Db, type Tx } from './db/client.js';
 import { getMessages, type Locale, type Messages } from './i18n/messages.js';
 import { enqueueJob, type EnqueueInput } from './jobs/queue.js';
-import type { LlmModel } from './llm/client.js';
+import { LlmError, type LlmModel } from './llm/client.js';
 import { makeMetrics, type Metrics } from './metrics/metrics.js';
 import { FAILURE_SERIALIZERS } from './logging/failures.js';
 import { makeMatrixAdmin } from './matrix/admin.js';
@@ -55,6 +56,9 @@ import {
 	type OwnerCrossSigning
 } from './matrix/owner-cross-signing-repository.js';
 import { listMemory } from './memory/repository.js';
+import { meetingSlotsSchema } from './meetings/request.js';
+import { readMeetingRules, type ReadRules } from './meetings/rules.js';
+import { findMeetingSlots } from './meetings/slots.js';
 import { principalOfMatrixUser } from './principals/identity.js';
 import type { Principal } from './principals/principal.js';
 import { ensurePrincipal, type PrincipalRecord } from './principals/repository.js';
@@ -153,15 +157,17 @@ const ANSWER_ROUTES: ReadonlySet<string> = new Set([
 ]);
 
 // The routes where a token of one of AUTH_CLIENT_AUDIENCES is accepted: the owner's conversation
-// with their assistant from a client application, the turn, the calls that wait and the answers
+// with their assistant from a client application, the turn, the calls that wait and the answers,
+// and the search for a meeting slot
 const CLIENT_ROUTES: ReadonlySet<string> = new Set([
 	'/v1/chat',
+	'/v1/meeting-slots',
 	'/v1/pending-calls',
 	...ANSWER_ROUTES
 ]);
 
 // The same routes by the path a browser asks for, as a preflight matches no route
-const CLIENT_PATH = /^\/v1\/(chat|pending-calls(\/[^/]+\/(approve|refuse))?)$/;
+const CLIENT_PATH = /^\/v1\/(chat|meeting-slots|pending-calls(\/[^/]+\/(approve|refuse))?)$/;
 
 const suggestionSettingsSchema = z
 	.object({
@@ -1326,6 +1332,55 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 						: await pendingCallView(principal, outcome.pendingCallId);
 				if (pending !== null) return reply.code(202).send({ pending_call: pending });
 				return outcome.result;
+			});
+
+			// Calendar sends the busy ranges its user may read: the harness reads no agenda and keeps
+			// nothing, and the model reads the sentence and the names alone
+			scope.post('/meeting-slots', async (request, reply) => {
+				const principal = principalOf(request);
+				const parsed = meetingSlotsSchema.safeParse(request.body);
+				if (!parsed.success) return reply.code(400).send({ error: 'invalid request' });
+				const body = parsed.data;
+				const clock = options.clock ?? SYSTEM_CLOCK;
+				let read: ReadRules = { understood: true, period: body.period, rules: body.rules };
+				if (body.message !== null) {
+					const record = await loadPrincipal(principal);
+					if (!record.actions.includes('chat')) return reply.code(403).send(FORBIDDEN);
+					const admitted = await agent.admission.admit(principal.id, 'owner');
+					if (!admitted.ok) {
+						return reply.code(429).send({ error: 'busy', reason: admitted.refusal.reason });
+					}
+					try {
+						const llm = agent.llm.as(
+							callerOf(principal.id, 'meeting-slots', request.log, request.id)
+						);
+						const asked = await readMeetingRules(llm, body, body.message, clock.now());
+						await agent.admission.recordUsage(principal.id, asked.tokens, 'owner');
+						if (asked.read === null) return reply.code(503).send({ error: 'model unavailable' });
+						read = asked.read;
+						request.log.info(
+							{ understood: read.understood, tokens: asked.tokens },
+							'meeting rules read'
+						);
+					} catch (err: unknown) {
+						if (!(err instanceof LlmError)) throw err;
+						return reply.code(503).send({ error: 'model unavailable' });
+					} finally {
+						admitted.release();
+					}
+				}
+				const { period, rules } = read;
+				// The model took time, and the wait for a turn of the same person more: read the present
+				// again so that no slot is in the past
+				const found = findMeetingSlots(
+					{ timeZone: body.timeZone, period, people: body.people, rules },
+					clock.now()
+				);
+				request.log.info(
+					{ people: body.people.length, slots: found.slots.length },
+					'meeting slots found'
+				);
+				return { ...read, ...found };
 			});
 
 			scope.post('/chat', async (request, reply) => {

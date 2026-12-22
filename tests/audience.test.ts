@@ -100,6 +100,15 @@ describe('the audiences of client applications', () => {
 		).toBe(401);
 	});
 
+	it('lets a token of a client application ask for meeting slots, which an answer audience or a stranger may not', async () => {
+		// No body: a token let through gets a 400, one refused a 401
+		expect(await statusOf(h, 'twake-mail', 'POST', '/v1/meeting-slots')).toBe(400);
+		expect(await statusOf(h, 'other-client', 'POST', '/v1/meeting-slots')).toBe(400);
+		expect(await statusOf(h, h.issuer.audience, 'POST', '/v1/meeting-slots')).toBe(400);
+		expect(await statusOf(h, 'twakespace', 'POST', '/v1/meeting-slots')).toBe(401);
+		expect(await statusOf(h, 'somebody-else', 'POST', '/v1/meeting-slots')).toBe(401);
+	});
+
 	it('keeps the answer audiences to the answer routes, and takes the harness audience everywhere', async () => {
 		expect(await statusOf(h, 'twakespace', 'POST', `${UNKNOWN_CALL}/approve`)).toBe(404);
 		expect(await statusOf(h, 'twakespace', 'POST', '/v1/chat')).toBe(401);
@@ -124,6 +133,7 @@ describe('without audiences of client applications', () => {
 		try {
 			expect(h.config.auth.clientAudiences).toEqual([]);
 			expect(await statusOf(h, 'twake-mail', 'POST', '/v1/chat')).toBe(401);
+			expect(await statusOf(h, 'twake-mail', 'POST', '/v1/meeting-slots')).toBe(401);
 		} finally {
 			await h.close();
 		}

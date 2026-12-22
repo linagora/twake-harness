@@ -42,7 +42,7 @@ config:
   # calls, and on no other route; empty for none
   authAnswerAudiences: ''
   # The audiences, comma separated, of the client applications whose owners talk with their assistant
-  # through the API, such as twake-mail: on /v1/chat and /v1/pending-calls, and on no other route;
+  # through the API, such as twake-mail: on /v1/chat, /v1/meeting-slots and /v1/pending-calls, and on no other route;
   # empty for none
   authClientAudiences: ''
   # The exact origins, comma separated, of the browser applications that may call those routes;

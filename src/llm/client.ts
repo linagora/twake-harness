@@ -47,6 +47,8 @@ export interface LlmCallOptions {
 	readonly maxTokens?: number;
 	// Another model of the gateway than the client's own, such as a faster one for a short check
 	readonly model?: string;
+	// A shorter time limit than the client's, for a call somebody waits for
+	readonly timeoutMs?: number;
 }
 
 // A model as one caller uses it, made by `LlmModel.as`: a Twake gateway is told by each call it
@@ -206,7 +208,7 @@ export function makeLlmModel(options: LlmModelOptions): LlmModel {
 						method: 'POST',
 						headers: named.headers,
 						body: JSON.stringify(body),
-						signal: AbortSignal.timeout(options.timeoutMs)
+						signal: AbortSignal.timeout(callOptions?.timeoutMs ?? options.timeoutMs)
 					});
 				} catch (err: unknown) {
 					throw failed('model call failed', {

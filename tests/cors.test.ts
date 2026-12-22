@@ -54,6 +54,18 @@ describe('the origins of client applications', () => {
 		}
 	});
 
+	it('answers the preflight of an allowed origin on the meeting slots route, without credentials, and of no other origin', async () => {
+		const { status, headers } = await preflight(h, '/v1/meeting-slots', MAIL);
+		expect(status).toBe(204);
+		expect(headers['access-control-allow-origin']).toBe(MAIL);
+		expect(headers['access-control-allow-methods']).toContain('POST');
+		expect(headers['access-control-allow-headers']).toBe('Authorization, Content-Type');
+		expect(headers['access-control-allow-credentials']).toBeUndefined();
+		expect(headers['vary']).toContain('Origin');
+		const other = await preflight(h, '/v1/meeting-slots', 'https://evil.example.org');
+		expect(other.headers['access-control-allow-origin']).toBeUndefined();
+	});
+
 	it('answers no preflight of another origin, nor on another route', async () => {
 		const other = await preflight(h, '/v1/chat', 'https://evil.example.org');
 		expect(other.headers['access-control-allow-origin']).toBeUndefined();
@@ -77,6 +89,13 @@ describe('the origins of client applications', () => {
 		});
 		expect(refused.statusCode).toBe(401);
 		expect(refused.headers['access-control-allow-origin']).toBe(MAIL);
+		const slots = await h.app.inject({
+			method: 'POST',
+			url: '/v1/meeting-slots',
+			headers: { origin: MAIL }
+		});
+		expect(slots.statusCode).toBe(401);
+		expect(slots.headers['access-control-allow-origin']).toBe(MAIL);
 	});
 });
 
