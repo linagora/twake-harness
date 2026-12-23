@@ -66,3 +66,10 @@ Categories: UX, UI, Product, Architecture, Infra, Tech.
 - Decided by: agent (session on the harness metrics), to be confirmed by the harness maintainers.
 - Why: `harness_suggestions_closed_total` counts how suggestions end in every deployment, and without the reason a refusal for another time or as not useful would show as a plain one.
 - Scope: `src/app.ts`, `src/suggestions/`, `migrations/0108_suggestion_probability.sql`, `docs/architecture.md`.
+
+## 2026-12-23, [Architecture] The meeting writes name the meeting by its UID in the body, and write with If-Match
+
+- Decision: `add_meeting_attendees` is `POST /contracts/v1/calendar/meetings/attendees` `{uid, attendees}` and `update_meeting` is `PATCH /contracts/v1/calendar/meetings` `{uid, …}`, rather than the `{uid}` path segments the catalog planned. Both write with the ETag of their read as `If-Match`, and refuse a meeting changed meanwhile with `409 event_changed`, a cancelled one with `meeting_cancelled` and a recurring one with `recurring_meeting`. `update_meeting` refuses new times for a meeting of whole days with `all_day_meeting`, which the user moves in Calendar rather than turning it into a meeting of hours that every attendee must answer again.
+- Decided by: agent (session on the meeting contracts, asked for by Crash-- (CTO)), to be confirmed by the harness maintainers.
+- Why: A UID may hold slashes, which one path segment cannot carry through the gateway, so the contracts already take it in the body or the query (`accept_invitation`, `read_calendar_event`). The DAV proxy forwards `If-Match` since 2026-10-17, which the catalog still said it dropped.
+- Scope: `docs/capability-catalog.md` (Calendar contracts, open points, sources [18] and [67]).
