@@ -101,10 +101,12 @@ export function quietEndAfter(hours: QuietHours, timeZone: string, at: Date): Da
 	const { date, hour, minute } = wallDayAt(at, timeZone);
 	let day = date;
 	let minutes = hour * 60 + minute;
-	for (let days = 0; days < MAX_QUIET_DAYS; days += 1) {
+	for (let days = 0; days <= MAX_QUIET_DAYS; days += 1) {
 		const stretch = stretchAt(hours, day, minutes);
 		if (stretch === null) return days === 0 ? null : instantIn(day, minutes, timeZone);
 		if (stretch[1] < DAY_MINUTES) return instantIn(day, stretch[1], timeZone);
+		// A week on, finish a range that crossed midnight, but never walk another whole day.
+		if (days === MAX_QUIET_DAYS) break;
 		day = dayAfter(day);
 		minutes = 0;
 	}

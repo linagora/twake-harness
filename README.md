@@ -106,6 +106,8 @@ The organizer's proposal then adds "paul.martin@example.com is free at that time
 
 From 20:00 to 08:00, and all of Saturday and Sunday, by default, the assistant posts nothing on its own: "What arrives for you meanwhile waits for your brief or their end, unless it is a meeting that starts before." An owner who writes at night is answered all the same, and their brief keeps its time. They change their quiet hours by asking their assistant: a daily range on the quarter hour, whole days, or none.
 
+Whole quiet days join the daily range. With Tuesday through Sunday quiet and a daily range of 20:00 to 08:00, quiet hours starting Monday evening last until 08:00 the following Monday.
+
 ### Before their permission expires
 
 Besides each application, an owner gives the platform's token broker, once, the permission for their assistant to act for them at all. When that permission is missing or expired, the assistant's request says so, with the link to the broker's consent page where the deployment sets one, and their yes, once they gave it, runs the call that waited. Where it does, five days or less before the permission expires, the assistant also tells them when it expires and where to renew it, once.
